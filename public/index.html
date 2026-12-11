@@ -78,8 +78,8 @@ async function render(){
  items.sort((a,b)=>(a.type===b.type?0:a.type==='folder'?-1:1)||a.name.localeCompare(b.name));
  $('list').innerHTML=items.length?items.map(x=>{
   const n=all.filter(y=>y.parentId===x.id).length;
-  const sub=x.type==='folder'?`${n} item${n===1?'':'s'}`:(x.mime==='application/pdf'?'PDF':'Photo')+' · '+new Date(x.created).toLocaleDateString();
-  return `<div class="row" data-id="${x.id}"><div class="ic">${x.type==='folder'?'📁':x.mime==='application/pdf'?'📄':'🖼️'}</div><div class="nm"><b>${esc(x.name)}</b><small>${sub}</small></div>${selMode&&x.type==='file'?`<div class="ic">${sel.includes(x.id)?'✅ '+(sel.indexOf(x.id)+1):'⬜'}</div>`:`<button class="more" data-more="${x.id}">⋯</button>`}</div>`}).join('')
+  const sub=x.type==='folder'?`${n} item${n===1?'':'s'}`:(x.mime==='application/pdf'?'PDF':x.mime.startsWith('image/')?'Photo':'File')+' · '+new Date(x.created).toLocaleDateString();
+  return `<div class="row" data-id="${x.id}"><div class="ic">${x.type==='folder'?'📁':x.mime==='application/pdf'?'📄':x.mime.startsWith('image/')?'🖼️':'📎'}</div><div class="nm"><b>${esc(x.name)}</b><small>${sub}</small></div>${selMode&&x.type==='file'?`<div class="ic">${sel.includes(x.id)?'✅ '+(sel.indexOf(x.id)+1):'⬜'}</div>`:`<button class="more" data-more="${x.id}">⋯</button>`}</div>`}).join('')
   :`<div class="empty">${q?'No matches':'Nothing here yet.<br>Add a folder or document below.'}</div>`}
 
 $('list').onclick=async e=>{
@@ -112,7 +112,7 @@ async function menu(x){
   if(r.i===0){await rmTree(x.id);render()}}}
 async function rmTree(id){for(const c of all.filter(y=>y.parentId===id))await rmTree(c.id);await del(id)}
 
-function toFile(x){return new File([x.blob],x.name.replace(/[\\/:*?"<>|]/g,'_')+(x.name.toLowerCase().endsWith(ext(x.mime))?'':ext(x.mime)),{type:x.mime})}
+function toFile(x){const e=x.ext||ext(x.mime);return new File([x.blob],x.name.replace(/[\\/:*?"<>|]/g,'_')+(x.name.toLowerCase().endsWith(e)?'':e),{type:x.mime})}
 async function shareFiles(files,title){
  try{if(navigator.canShare&&navigator.canShare({files})){await navigator.share({files,title});return}}catch(e){if(e.name==='AbortError')return}
  for(const f of files){const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()}}
@@ -123,7 +123,7 @@ function shareFolder(x){const fs=all.filter(y=>y.parentId===x.id&&y.type==='file
 
 function view(x){
  const v=document.createElement('div');v.id='viewer';const url=URL.createObjectURL(x.blob);
- v.innerHTML=`<div class="bar"><button id="vb">‹ Back</button><h1>${esc(x.name)}</h1><button id="vs">Share</button></div><div id="vbody">${x.mime==='application/pdf'?`<iframe src="${url}"></iframe>`:`<img src="${url}">`}</div>`;
+ v.innerHTML=`<div class="bar"><button id="vb">‹ Back</button><h1>${esc(x.name)}</h1><button id="vs">Share</button></div><div id="vbody">${x.mime==='application/pdf'?`<iframe src="${url}"></iframe>`:x.mime.startsWith('image/')?`<img src="${url}">`:'<div class="empty">No preview for this file type.<br>Tap Share to open it in another app.</div>'}</div>`;
  document.body.appendChild(v);
  v.querySelector('#vb').onclick=()=>{v.remove();URL.revokeObjectURL(url)};
  v.querySelector('#vs').onclick=()=>share(x)}
@@ -182,15 +182,22 @@ async function toPdf(files,one){
 
 $('file').onchange=async e=>{
  const fs=[...e.target.files];e.target.value='';if(!fs.length)return;
- const pdfs=fs.filter(f=>f.type==='application/pdf'),imgs=fs.filter(f=>f.type.startsWith('image/'));
- const base=(pdfs[0]||imgs[0]).name.replace(/\.[^.]+$/,'');
- for(const f of pdfs)await put({id:uid(),parentId:cur(),type:'file',name:f.name.replace(/\.pdf$/i,''),mime:'application/pdf',blob:f,created:Date.now()});
- if(imgs.length){
-  const r=await sheet(imgs.length+' image'+(imgs.length>1?'s':'')+' – save as?',`<input type="text" value="${esc(imgs.length&&!pdfs.length&&imgs.length===1?'':'')}" placeholder="Name, e.g. Licence (front &amp; back)">`,
-   [{t:imgs.length>1?'One PDF (pages in order selected)':'PDF'},{t:'Photo'+(imgs.length>1?'s':'')}]);
-  if(r.i>=0){const name=r.v.trim()||base;
-   if(r.i===0){try{const b=await toPdf(imgs);await put({id:uid(),parentId:cur(),type:'file',name,mime:'application/pdf',blob:b,created:Date.now()})}catch(err){alert('PDF conversion failed. Is the jsPDF script loaded?')}}
-   else for(let k=0;k<imgs.length;k++)await put({id:uid(),parentId:cur(),type:'file',name:imgs.length>1?`${name} (${k+1})`:name,mime:imgs[k].type,blob:imgs[k],created:Date.now()})}}
+ try{
+  const kind=f=>{const n=f.name.toLowerCase();return f.type==='application/pdf'||n.endsWith('.pdf')?'pdf':(f.type.startsWith('image/')||/\.(jpe?g|png|webp|gif|heic)$/.test(n))?'img':'other'};
+  const imgs=[];
+  for(const f of fs){const k=kind(f);
+   if(k==='img'){imgs.push(f);continue}
+   const mime=k==='pdf'?'application/pdf':(f.type||'application/octet-stream');
+   const m=f.name.match(/\.[^.]+$/);
+   await put({id:uid(),parentId:cur(),type:'file',name:f.name.replace(/\.[^.]+$/,''),mime,ext:k==='other'&&m?m[0]:'',blob:new Blob([f],{type:mime}),created:Date.now()})}
+  await render();
+  if(imgs.length){
+   const r=await sheet(imgs.length+' image'+(imgs.length>1?'s':'')+' – save as?',`<input type="text" placeholder="Name, e.g. Licence (front &amp; back)">`,
+    [{t:imgs.length>1?'One PDF (pages in order selected)':'PDF'},{t:'Photo'+(imgs.length>1?'s':'')}]);
+   if(r.i>=0){const name=r.v.trim()||imgs[0].name.replace(/\.[^.]+$/,'');
+    if(r.i===0){const b=await toPdf(imgs);await put({id:uid(),parentId:cur(),type:'file',name,mime:'application/pdf',blob:b,created:Date.now()})}
+    else for(let k=0;k<imgs.length;k++){const t=imgs[k].type||'image/jpeg';await put({id:uid(),parentId:cur(),type:'file',name:imgs.length>1?`${name} (${k+1})`:name,mime:t,blob:new Blob([imgs[k]],{type:t}),created:Date.now()})}}}
+ }catch(err){alert('Could not add file: '+(err&&err.message?err.message:err))}
  render()};
 
 (async()=>{db=await open();await load();
