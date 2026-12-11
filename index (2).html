@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Family Docs</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Docs">
+<link rel="manifest" href="manifest.json">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--tx:#111;--mu:#6b7280;--ac:#1f6feb;--bd:#e5e7eb;--dn:#d92d20}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--tx:#e6edf3;--mu:#8b949e;--ac:#4c9aff;--bd:#30363d;--dn:#ff6b6b}}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--tx);font:16px -apple-system,system-ui,sans-serif}
+header{position:sticky;top:0;background:var(--bg);padding:calc(env(safe-area-inset-top) + 10px) 14px 8px;z-index:5}
+.bar{display:flex;align-items:center;gap:10px;min-height:40px}
+h1{font-size:22px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button{font:inherit;color:var(--ac);background:none;border:0;padding:8px 6px}
+input[type=search],input[type=text]{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:inherit;margin-top:6px}
+main{padding:4px 14px calc(110px + env(safe-area-inset-bottom))}
+.row{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:12px;padding:12px;margin:8px 0}
+.ic{font-size:28px}.nm{flex:1;min-width:0}.nm b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nm small{color:var(--mu)}
+.more{font-size:22px;color:var(--mu)}
+.empty{text-align:center;color:var(--mu);margin-top:60px}
+.fab{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;padding:12px 14px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
+.fab button{flex:1;background:var(--ac);color:#fff;border-radius:12px;padding:14px;font-weight:600}
+.fab button.sec{background:var(--card);color:var(--ac);border:1px solid var(--bd)}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;z-index:20}
+.sheet{background:var(--card);width:100%;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+.sheet h3{margin:0 0 6px}.sheet button{display:block;width:100%;text-align:left;padding:14px 4px;border-top:1px solid var(--bd);font-size:17px}
+.sheet button.dn{color:var(--dn)}
+#viewer{position:fixed;inset:0;background:var(--bg);z-index:15;display:flex;flex-direction:column}
+#viewer .bar{padding:calc(env(safe-area-inset-top) + 10px) 14px 8px}
+#vbody{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center}
+#vbody img{max-width:100%}#vbody iframe{width:100%;height:100%;border:0}
+.th{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:12px;padding:8px;margin:8px 0}
+.th img{width:64px;height:64px;object-fit:cover;border-radius:8px}.th span{flex:1;font-weight:600}
+.th button{font-size:18px;padding:8px}
+.fab2{display:flex;gap:10px;margin-top:10px}.fab2 button{flex:1;background:var(--card);color:var(--ac);border:1px solid var(--bd);border-radius:12px;padding:13px;font-weight:600}
+.fab2 button.pr{background:var(--ac);color:#fff}
+</style></head>
+<body>
+<header><div class="bar"><button id="back" hidden>‹ Back</button><h1 id="title">Family Docs</h1><button id="selb">Select</button></div>
+<input type="search" id="q" placeholder="Search all documents"></header>
+<main id="list"></main>
+<div class="fab" id="selbar" style="display:none"><button id="comb">Combine selected</button></div>
+<div class="fab" id="fab"><button class="sec" id="addF">+ Folder</button><button id="addD">+ Document</button></div>
+<input type="file" id="file" accept="image/*,application/pdf" multiple hidden>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let db,path=[],all=[],selMode=false,sel=[];
+const open=()=>new Promise((res,rej)=>{const r=indexedDB.open('docsafe',1);
+r.onupgradeneeded=()=>r.result.createObjectStore('items',{keyPath:'id'});
+r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const store=m=>db.transaction('items',m).objectStore('items');
+const p=r=>new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const put=o=>p(store('readwrite').put(o));
+const del=id=>p(store('readwrite').delete(id));
+const load=async()=>{all=await p(store('readonly').getAll())};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const cur=()=>path.length?path[path.length-1]:'root';
+const ext=m=>m==='application/pdf'?'.pdf':m==='image/png'?'.png':'.jpg';
+
+function sheet(title,html,btns){return new Promise(res=>{
+ const o=document.createElement('div');o.className='ov';
+ o.innerHTML=`<div class="sheet"><h3>${esc(title)}</h3>${html}${btns.map((b,i)=>`<button data-i="${i}" class="${b.cls||''}">${esc(b.t)}</button>`).join('')}<button data-i="-1">Cancel</button></div>`;
+ document.body.appendChild(o);
+ const done=i=>{const v=o.querySelector('input')?.value;o.remove();res({i,v})};
+ o.onclick=e=>{if(e.target===o)done(-1);const b=e.target.closest('button');if(b)done(+b.dataset.i)};
+ o.querySelector('input')?.focus()})}
+
+async function render(){
+ await load();const q=$('q').value.trim().toLowerCase();
+ const here=all.find(x=>x.id===cur());
+ $('title').textContent=q?'Search':(here?here.name:'Family Docs');
+ $('back').hidden=!path.length||!!q;$('comb').textContent='Combine selected ('+sel.length+')';
+ let items=q?all.filter(x=>x.name.toLowerCase().includes(q)):all.filter(x=>x.parentId===cur());
+ items.sort((a,b)=>(a.type===b.type?0:a.type==='folder'?-1:1)||a.name.localeCompare(b.name));
+ $('list').innerHTML=items.length?items.map(x=>{
+  const n=all.filter(y=>y.parentId===x.id).length;
+  const sub=x.type==='folder'?`${n} item${n===1?'':'s'}`:(x.mime==='application/pdf'?'PDF':'Photo')+' · '+new Date(x.created).toLocaleDateString();
+  return `<div class="row" data-id="${x.id}"><div class="ic">${x.type==='folder'?'📁':x.mime==='application/pdf'?'📄':'🖼️'}</div><div class="nm"><b>${esc(x.name)}</b><small>${sub}</small></div>${selMode&&x.type==='file'?`<div class="ic">${sel.includes(x.id)?'✅ '+(sel.indexOf(x.id)+1):'⬜'}</div>`:`<button class="more" data-more="${x.id}">⋯</button>`}</div>`}).join('')
+  :`<div class="empty">${q?'No matches':'Nothing here yet.<br>Add a folder or document below.'}</div>`}
+
+$('list').onclick=async e=>{
+ const m=e.target.closest('[data-more]');
+ if(m)return menu(all.find(x=>x.id===m.dataset.more));
+ const r=e.target.closest('.row');if(!r)return;
+ const x=all.find(y=>y.id===r.dataset.id);
+ if(selMode&&x.type==='file'){const k=sel.indexOf(x.id);k<0?sel.push(x.id):sel.splice(k,1);return render()}
+ if(x.type==='folder'){$('q').value='';path.push(x.id);render()}else view(x)};
+const setSel=on=>{selMode=on;sel=[];$('selb').textContent=on?'Done':'Select';$('fab').style.display=on?'none':'flex';$('selbar').style.display=on?'flex':'none';render()};
+$('selb').onclick=()=>setSel(!selMode);
+$('comb').onclick=async()=>{
+ const imgs=sel.map(id=>all.find(x=>x.id===id)).filter(x=>x&&x.mime&&x.mime.startsWith('image/'));
+ if(imgs.length<2)return alert('Tap at least 2 photos to combine. PDFs cannot be combined here.');
+ const r=await sheet('Combine '+imgs.length+' photos',`<input type="text" value="${esc(imgs[0].name+' (combined)')}">`,[{t:'PDF – one page per photo'},{t:'PDF – all on one page'}]);
+ if(r.i<0)return;
+ try{const b=await toPdf(imgs.map(x=>x.blob),r.i===1);
+  await put({id:uid(),parentId:cur(),type:'file',name:r.v.trim()||imgs[0].name+' (combined)',mime:'application/pdf',blob:b,created:Date.now()})}
+ catch(err){return alert('Could not combine: '+err.message)}
+ setSel(false)};
+$('back').onclick=()=>{path.pop();render()};
+$('q').oninput=render;
+
+async function menu(x){
+ const {i}=await sheet(x.name,'',[{t:'Share'},{t:'Rename'},{t:'Delete',cls:'dn'}]);
+ if(i===0)return x.type==='file'?share(x):shareFolder(x);
+ if(i===1){const r=await sheet('Rename',`<input type="text" value="${esc(x.name)}">`,[{t:'Save'}]);
+  if(r.i===0&&r.v.trim()){x.name=r.v.trim();await put(x);render()}}
+ if(i===2){const r=await sheet('Delete "'+x.name+'"?'+(x.type==='folder'?' Everything inside is deleted too.':''),'',[{t:'Delete',cls:'dn'}]);
+  if(r.i===0){await rmTree(x.id);render()}}}
+async function rmTree(id){for(const c of all.filter(y=>y.parentId===id))await rmTree(c.id);await del(id)}
+
+function toFile(x){return new File([x.blob],x.name.replace(/[\\/:*?"<>|]/g,'_')+(x.name.toLowerCase().endsWith(ext(x.mime))?'':ext(x.mime)),{type:x.mime})}
+async function shareFiles(files,title){
+ try{if(navigator.canShare&&navigator.canShare({files})){await navigator.share({files,title});return}}catch(e){if(e.name==='AbortError')return}
+ for(const f of files){const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()}}
+const share=x=>shareFiles([toFile(x)],x.name);
+function shareFolder(x){const fs=all.filter(y=>y.parentId===x.id&&y.type==='file').map(toFile);
+ if(!fs.length)return sheet('Nothing to share','<p>This folder has no documents directly inside it.</p>',[]);
+ return shareFiles(fs,x.name)}
+
+function view(x){
+ const v=document.createElement('div');v.id='viewer';const url=URL.createObjectURL(x.blob);
+ v.innerHTML=`<div class="bar"><button id="vb">‹ Back</button><h1>${esc(x.name)}</h1><button id="vs">Share</button></div><div id="vbody">${x.mime==='application/pdf'?`<iframe src="${url}"></iframe>`:`<img src="${url}">`}</div>`;
+ document.body.appendChild(v);
+ v.querySelector('#vb').onclick=()=>{v.remove();URL.revokeObjectURL(url)};
+ v.querySelector('#vs').onclick=()=>share(x)}
+
+$('addF').onclick=async()=>{
+ const r=await sheet('New folder','<input type="text" placeholder="e.g. Mom, Sam, Household">',[{t:'Create'}]);
+ if(r.i===0&&r.v.trim()){await put({id:uid(),parentId:cur(),type:'folder',name:r.v.trim(),created:Date.now()});render()}};
+$('addD').onclick=async()=>{
+ const r=await sheet('Add document','',[{t:'📷 Scan pages (e.g. front & back)'},{t:'📄 Import PDF or files'}]);
+ if(r.i===0)openStage();else if(r.i===1)$('file').click()};
+
+function openStage(){
+ const pg=[];const s=document.createElement('div');s.id='viewer';
+ s.innerHTML=`<div class="bar"><button id="sc">Cancel</button><h1>Scan pages</h1></div>
+ <div id="vbody" style="flex-direction:column;align-items:stretch;padding:0 14px;justify-content:flex-start"><div id="th"></div></div>
+ <div style="padding:10px 14px calc(12px + env(safe-area-inset-bottom))"><input type="text" id="sn" placeholder="Name, e.g. Driver's licence">
+ <div class="fab2"><button id="sa">📷 Take photo</button><button id="sl">🖼 Library</button></div>
+ <div class="fab2"><button id="sp" class="pr">PDF: page per photo</button><button id="so" class="pr">PDF: all on 1 page</button></div>
+ <div class="fab2"><button id="sph">Save as separate photos</button></div></div>
+ <input type="file" id="ci" accept="image/*" capture="environment" hidden><input type="file" id="li" accept="image/*" multiple hidden>`;
+ document.body.appendChild(s);const $s=q=>s.querySelector(q);
+ const draw=()=>{$s('#th').innerHTML=pg.length?pg.map((x,i)=>`<div class="th"><img src="${x.u}"><span>Page ${i+1}</span><button data-a="l" data-i="${i}">◀</button><button data-a="r" data-i="${i}">▶</button><button data-a="x" data-i="${i}">✕</button></div>`).join(''):'<div class="empty">Take a photo of the front, then tap Take photo again for the back.</div>'};
+ const add=e=>{for(const f of e.target.files)pg.push({f,u:URL.createObjectURL(f)});e.target.value='';draw()};
+ $s('#ci').onchange=add;$s('#li').onchange=add;
+ $s('#sa').onclick=()=>$s('#ci').click();$s('#sl').onclick=()=>$s('#li').click();
+ $s('#th').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i,a=b.dataset.a;
+  if(a==='x'){URL.revokeObjectURL(pg[i].u);pg.splice(i,1)}
+  else{const j=a==='l'?i-1:i+1;if(j>=0&&j<pg.length)[pg[i],pg[j]]=[pg[j],pg[i]]}draw()};
+ const close=()=>{pg.forEach(x=>URL.revokeObjectURL(x.u));s.remove()};
+ $s('#sc').onclick=close;
+ const save=async mode=>{if(!pg.length)return alert('Add at least one page first.');
+  const name=$s('#sn').value.trim()||'Scan '+new Date().toLocaleDateString();const fs=pg.map(x=>x.f);
+  try{if(mode!=='photos'){const b=await toPdf(fs,mode==='one');await put({id:uid(),parentId:cur(),type:'file',name,mime:'application/pdf',blob:b,created:Date.now()})}
+  else for(let k=0;k<fs.length;k++)await put({id:uid(),parentId:cur(),type:'file',name:fs.length>1?`${name} (${k+1})`:name,mime:fs[k].type,blob:fs[k],created:Date.now()})}
+  catch(err){return alert('Could not save: '+err.message)}
+  close();render()};
+ $s('#sp').onclick=()=>save('pdf');$s('#so').onclick=()=>save('one');$s('#sph').onclick=()=>save('photos');draw()}
+
+const imgData=f=>new Promise((res,rej)=>{const u=URL.createObjectURL(f),im=new Image();
+ im.onload=()=>{const s=Math.min(1,1800/Math.max(im.width,im.height)),c=document.createElement('canvas');
+  c.width=im.width*s;c.height=im.height*s;c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+  URL.revokeObjectURL(u);res({d:c.toDataURL('image/jpeg',.85),w:c.width,h:c.height})};
+ im.onerror=rej;im.src=u});
+async function toPdf(files,one){
+ const {jsPDF}=window.jspdf;
+ if(one){const doc=new jsPDF({unit:'pt',format:'a4'}),W=595,H=842,M=28,G=14,n=files.length,cols=n<=3?1:2,rows=Math.ceil(n/cols),
+   cw=(W-2*M-(cols-1)*G)/cols,ch=(H-2*M-(rows-1)*G)/rows;
+  for(let i=0;i<n;i++){const o=await imgData(files[i]),k=Math.min(cw/o.w,ch/o.h),w=o.w*k,h=o.h*k,c=i%cols,r=Math.floor(i/cols);
+   doc.addImage(o.d,'JPEG',M+c*(cw+G)+(cw-w)/2,M+r*(ch+G)+(ch-h)/2,w,h)}
+  return doc.output('blob')}
+ let doc;
+ for(const f of files){const o=await imgData(f);const l=o.w>o.h?'l':'p';
+  if(!doc)doc=new jsPDF({orientation:l,unit:'px',format:[o.w,o.h],hotfixes:['px_scaling']});else doc.addPage([o.w,o.h],l);
+  doc.addImage(o.d,'JPEG',0,0,o.w,o.h)}
+ return doc.output('blob')}
+
+$('file').onchange=async e=>{
+ const fs=[...e.target.files];e.target.value='';if(!fs.length)return;
+ const pdfs=fs.filter(f=>f.type==='application/pdf'),imgs=fs.filter(f=>f.type.startsWith('image/'));
+ const base=(pdfs[0]||imgs[0]).name.replace(/\.[^.]+$/,'');
+ for(const f of pdfs)await put({id:uid(),parentId:cur(),type:'file',name:f.name.replace(/\.pdf$/i,''),mime:'application/pdf',blob:f,created:Date.now()});
+ if(imgs.length){
+  const r=await sheet(imgs.length+' image'+(imgs.length>1?'s':'')+' – save as?',`<input type="text" value="${esc(imgs.length&&!pdfs.length&&imgs.length===1?'':'')}" placeholder="Name, e.g. Licence (front &amp; back)">`,
+   [{t:imgs.length>1?'One PDF (pages in order selected)':'PDF'},{t:'Photo'+(imgs.length>1?'s':'')}]);
+  if(r.i>=0){const name=r.v.trim()||base;
+   if(r.i===0){try{const b=await toPdf(imgs);await put({id:uid(),parentId:cur(),type:'file',name,mime:'application/pdf',blob:b,created:Date.now()})}catch(err){alert('PDF conversion failed. Is the jsPDF script loaded?')}}
+   else for(let k=0;k<imgs.length;k++)await put({id:uid(),parentId:cur(),type:'file',name:imgs.length>1?`${name} (${k+1})`:name,mime:imgs[k].type,blob:imgs[k],created:Date.now()})}}
+ render()};
+
+(async()=>{db=await open();await load();
+ if(!all.length)await put({id:uid(),parentId:'root',type:'folder',name:'Household',created:Date.now()});
+ navigator.storage?.persist?.();
+ if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+ render()})();
+</script></body></html>
